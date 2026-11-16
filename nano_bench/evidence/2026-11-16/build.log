@@ -1,0 +1,25 @@
+C:\Users\user\AppData\Local\Arduino15\packages\arduino\hardware\avr\1.8.6\cores\arduino\new.cpp: In function 'void* operator new(std::size_t, std::nothrow_t)':
+C:\Users\user\AppData\Local\Arduino15\packages\arduino\hardware\avr\1.8.6\cores\arduino\new.cpp:59:60: warning: unused parameter 'tag' [-Wunused-parameter]
+ void * operator new(std::size_t size, const std::nothrow_t tag) noexcept {
+                                                            ^~~
+C:\Users\user\AppData\Local\Arduino15\packages\arduino\hardware\avr\1.8.6\cores\arduino\new.cpp: In function 'void* operator new [](std::size_t, const std::nothrow_t&)':
+C:\Users\user\AppData\Local\Arduino15\packages\arduino\hardware\avr\1.8.6\cores\arduino\new.cpp:68:63: warning: unused parameter 'tag' [-Wunused-parameter]
+ void * operator new[](std::size_t size, const std::nothrow_t& tag) noexcept {
+                                                               ^~~
+C:\Users\user\AppData\Local\Arduino15\packages\arduino\hardware\avr\1.8.6\cores\arduino\new.cpp: In function 'void operator delete(void*, const std::nothrow_t&)':
+C:\Users\user\AppData\Local\Arduino15\packages\arduino\hardware\avr\1.8.6\cores\arduino\new.cpp:103:55: warning: unused parameter 'tag' [-Wunused-parameter]
+ void operator delete(void* ptr, const std::nothrow_t& tag) noexcept {
+                                                       ^~~
+C:\Users\user\AppData\Local\Arduino15\packages\arduino\hardware\avr\1.8.6\cores\arduino\new.cpp: In function 'void operator delete [](void*, const std::nothrow_t&)':
+C:\Users\user\AppData\Local\Arduino15\packages\arduino\hardware\avr\1.8.6\cores\arduino\new.cpp:106:57: warning: unused parameter 'tag' [-Wunused-parameter]
+ void operator delete[](void* ptr, const std::nothrow_t& tag) noexcept {
+                                                         ^~~
+Скетч использует 13404 байт (43%) памяти устройства. Всего доступно 30720 байт.
+Глобальные переменные используют 1152 байт (56%) динамической памяти, оставляя 896 байт для локальных переменных. Максимум: 2048 байт.
+
+[92mUsed library[0m [92mVersion[0m [90mPath[0m
+[93mSPI[0m          1.0     [90mC:\Users\user\AppData\Local\Arduino15\packages\arduino\hardware\avr\1.8.6\libraries\SPI[0m
+[93mWire[0m         1.0     [90mC:\Users\user\AppData\Local\Arduino15\packages\arduino\hardware\avr\1.8.6\libraries\Wire[0m
+
+[92mUsed platform[0m [92mVersion[0m [90mPath[0m
+[93marduino:avr[0m   1.8.6   [90mC:\Users\user\AppData\Local\Arduino15\packages\arduino\hardware\avr\1.8.6[0m

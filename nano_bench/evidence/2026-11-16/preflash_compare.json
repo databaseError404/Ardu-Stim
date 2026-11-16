@@ -1,0 +1,14 @@
+{
+  "port": "COM70",
+  "mcu_signature": "1e950f",
+  "fuses": "E:00 H:00 L:00",
+  "board_flash_bytes_read": 32670,
+  "published_0_4_0_bytes": 13378,
+  "common_addresses": 13378,
+  "flash_differences_on_common": 0,
+  "eeprom_bytes": 1024,
+  "eeprom_differences_vs_2026_11_15_backup": 0,
+  "backup_flash_sha256": "72903b0dbad270e837c894557e571aad04f3bfad999a58531975de629193d154",
+  "backup_eeprom_sha256": "ea5fa696fcf9e549aeaf74a23891abb79b6754b7cd958b9014e3de91d8285457",
+  "note": "read-only avrdude backup before flashing 0.5.0; board carried the published 0.4.0 image byte-identical on all 13378 common addresses; EEPROM unchanged since 2026-11-15"
+}

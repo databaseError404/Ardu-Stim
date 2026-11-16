@@ -16,7 +16,8 @@
 #endif
 
 // Nano bench protocol v1. No EEPROM or boot-time device writes; the crank
-// generator starts automatically at boot: pattern 3 (48-1), inverted, 1000 rpm.
+// generator starts automatically at boot: pattern 4 (36-2, the pattern measured
+// on the Voge 350AC crank wheel), inverted, 1000 rpm.
 static const uint8_t VERSION = 1, MAX_PAYLOAD = 48, RX_CAP = 58, TX_CAP = 58;
 enum {
   OK = 0,
@@ -81,8 +82,21 @@ static volatile bool crankRun = false, crankInvert = true;
 static volatile uint16_t crankRpm = 0, crankBaseOcr = 0, crankGapOcr = 0;
 static volatile uint8_t crankPendingClock = 0;
 static volatile bool crankClockPending = false;
-static volatile uint8_t crankPattern = 3, crankPhase = 0, crankHalfCount = 0;
+static volatile uint8_t crankPattern = 4, crankPhase = 0, crankHalfCount = 0;
 static volatile bool crankOut = false;
+
+// Reference crank patterns: teeth per revolution and missing teeth. Pattern 4
+// (36-2) is the wheel measured on the Voge 350AC; its 34 teeth and three-pitch
+// missing-tooth interval are recorded in the parent repository
+// (diagnostics/oscilloscope/2026-11-16_voge350ac_crank). Patterns 0..3 remain
+// the Ardu-Stim reference set and are not a Voge calibration.
+static uint8_t crankTeeth() {
+  return crankPattern == 0 ? 60 : crankPattern == 1 ? 36
+         : crankPattern == 2 ? 24 : crankPattern == 3 ? 48 : 36;
+}
+static uint8_t crankMissing() {
+  return (crankPattern == 0 || crankPattern == 4) ? 2 : 1;
+}
 static uint32_t adcPeriodUs();
 static void queueAdcEvent(uint8_t device, uint8_t channel, uint32_t counter,
                           uint32_t ts, int16_t value, uint8_t flags);
@@ -411,8 +425,8 @@ ISR(TIMER1_COMPA_vect) {
     PORTB &= ~_BV(PB1);
   if (++crankHalfCount == 2) {
     crankHalfCount = 0;
-    uint8_t teeth = (crankPattern == 0 ? 60 : (crankPattern == 1 ? 36 : (crankPattern == 2 ? 24 : 48)));
-    uint8_t missing = (crankPattern == 0 ? 2 : 1);
+    uint8_t teeth = crankTeeth();
+    uint8_t missing = crankMissing();
     if (++crankPhase >= teeth - missing)
       crankPhase = 0;
     if (crankPhase == 0)
@@ -424,8 +438,8 @@ static bool crankTiming(uint16_t rpm, uint8_t *clockSelect, uint16_t *ocr,
   if (!rpm)
     return false;
   const uint16_t prescalers[5] = {1, 8, 64, 256, 1024};
-  uint8_t teeth = (crankPattern == 0 ? 60 : (crankPattern == 1 ? 36 : (crankPattern == 2 ? 24 : 48)));
-  uint8_t missing = (crankPattern == 0 ? 2 : 1);
+  uint8_t teeth = crankTeeth();
+  uint8_t missing = crankMissing();
   for (uint8_t i = 0; i < 5; i++) {
     uint64_t numerator = (uint64_t)F_CPU * 30ULL;
     uint32_t denominator = (uint32_t)rpm * teeth * prescalers[i];
@@ -696,7 +710,7 @@ static void handleRequest(uint8_t *p, uint8_t n) {
       st = BAD_LENGTH;
     else {
       out[0] = 0;
-      out[1] = 4;
+      out[1] = 5;
       out[2] = 0;
       put32(out + 3, 0xff);
       out[7] = 48;
@@ -972,7 +986,7 @@ static void handleRequest(uint8_t *p, uint8_t n) {
   case 0x30:
     if (len != 2)
       st = BAD_LENGTH;
-    else if (a[0] > 3 || a[1] > 1)
+    else if (a[0] > 4 || a[1] > 1)
       st = BAD_ARGUMENT;
     else if (crankRun)
       st = BUSY;
@@ -1192,7 +1206,8 @@ void setup() {
   Wire.begin();
   Wire.setClock(400000);
   Wire.setWireTimeout(3000, true);
-  // Bench default: 48-1 at 1000 rpm with the inverted D9 output enabled.
+  // Bench default: 36-2 (measured Voge 350AC wheel) at 1000 rpm with the
+  // inverted D9 output enabled.
   startCrank(1000);
 }
 void loop() {

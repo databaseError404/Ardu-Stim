@@ -1,0 +1,10 @@
+{
+  "utc": "20261116T191431Z",
+  "hex_sha256": "0a82eef1488893edb81038e44b6c9fba644a474810e9b94df50c7d4538d12448",
+  "port": "COM70",
+  "bootloader_baud": 57600,
+  "flash_only": true,
+  "verified": true,
+  "application_baud": 1000000,
+  "source_sha256": "09ea6376e45b422cb1166fd9d4bda9bb663145a1b2f0829a18614bdd51ec18b0"
+}

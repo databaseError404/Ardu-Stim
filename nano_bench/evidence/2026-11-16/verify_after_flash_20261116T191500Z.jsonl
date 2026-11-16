@@ -1,0 +1,17 @@
+{"capabilities": 255, "device_count": 5, "fw_major": 0, "fw_minor": 5, "fw_patch": 0, "host_monotonic": 5990.3139256, "max_payload": 48, "step": "hello"}
+{"host_monotonic": 5990.3140413, "name": "firmware_0.5.0", "ok": true, "step": "check"}
+{"host_monotonic": 5990.3140769, "name": "capabilities_crank", "ok": true, "step": "check"}
+{"adc_missed": 0, "crank_running": true, "host_monotonic": 5990.3166625, "i2c_errors": 0, "rpm": 1000, "rx_errors": 0, "step": "status_after_boot", "stream_running": false, "tx_dropped": 0, "uptime_us": 556268}
+{"host_monotonic": 5990.3167055, "name": "autostart_running", "ok": true, "step": "check"}
+{"host_monotonic": 5990.3167531, "name": "autostart_rpm_1000", "ok": true, "step": "check"}
+{"host_monotonic": 5990.3195469, "step": "crank_stop", "stopped": true}
+{"host_monotonic": 5990.3221285, "name": "pattern5_rejected", "ok": true, "status": "BAD_ARGUMENT", "step": "check"}
+{"host_monotonic": 5990.3247309, "invert": 1, "pattern": 4, "step": "crank_config"}
+{"host_monotonic": 5990.3247604, "name": "config_pattern4_36minus2_invert1", "ok": true, "step": "check"}
+{"host_monotonic": 5990.3271037, "rpm": 1000, "step": "crank_set_rpm"}
+{"host_monotonic": 5990.3271303, "name": "set_rpm_1000", "ok": true, "step": "check"}
+{"adc_missed": 0, "crank_running": true, "host_monotonic": 5990.3296253, "i2c_errors": 0, "rpm": 1000, "rx_errors": 0, "step": "status_final", "stream_running": false, "tx_dropped": 0, "uptime_us": 569276}
+{"host_monotonic": 5990.3296507, "name": "final_running", "ok": true, "step": "check"}
+{"host_monotonic": 5990.3296631, "name": "final_rpm_1000", "ok": true, "step": "check"}
+{"host_monotonic": 5990.3296732, "name": "no_errors", "ok": true, "step": "check"}
+{"checks": 10, "failed": 0, "host_monotonic": 5990.3333837, "ok": true, "step": "result"}

@@ -1,0 +1,10 @@
+{
+  "teeth_between_gaps_model": 34,
+  "teeth_between_gaps_measured": 34,
+  "gap_ratio_model": 3.0,
+  "gap_ratio_measured": 3.115,
+  "duty_model": 0.5,
+  "duty_measured": 0.4974,
+  "pitch_ms_model_at_1590rpm": 1.0482,
+  "pitch_ms_measured": 1.04
+}

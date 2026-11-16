@@ -1,10 +1,12 @@
 {
-  "prepared_utc": "2026-11-15T19:01:14.231640+00:00",
-  "source_workspace": "H:/2026/ChipTuning/mse6/workspace/2026-11-15_crank_48-1_1000rpm",
-  "source_manifest_sha256": "838cb3269c40c1e3b8a3aff5c23ff2671917a365f950a09d8a01d748a853e2dc",
-  "firmware_source_sha256": "94cc62f84c07aa41552e35aac6540d13979e17b531ea303bbd760aeabbaf161b",
-  "previous_verified_image_sha256": "a00963641fbded52941ac40a25895a9a1d8d7dab97d0f17303ebe463a7e2df72",
-  "updated_verified_image_sha256": "0b8984c459b2273fde1411001f166c9fd58ac13374781263dee2b46101ac2b93",
-  "update_utc": "2026-11-15T18:41:55Z",
-  "note": "Update 0.4.0 authorized by user 2026-11-15: pattern 3 = 48-1; boot auto-start 48-1 / inverted / 1000 rpm; HELLO reports 0.4.0; wire protocol 1 unchanged. Source copied from the workspace; two independent builds produced the same HEX; the HEX was flashed to the board on COM79 (avrdude verify OK) after a read-only backup showed the board still carried the published 0.3.0 image (byte-identical, 0 diffs). Firmware binaries and backups remain in the workspace; update journals are in evidence/2026-11-15/; the 2026-11-14 publication (including .jsonl.gz journals) is unchanged."
+  "prepared_utc": "2026-11-16T19:17:01.612815+00:00",
+  "source_workspace": "H:\\2026\\ChipTuning\\mse6\\workspace\\2026-11-16_voge_36-2_crank_firmware",
+  "source_manifest_sha256": "1df7759e85e590800ce916e69749dd0a999a6f18ac55bedcdc1a3fbda63991c6",
+  "firmware_source_sha256": "09ea6376e45b422cb1166fd9d4bda9bb663145a1b2f0829a18614bdd51ec18b0",
+  "previous_verified_image_sha256": "0b8984c459b2273fde1411001f166c9fd58ac13374781263dee2b46101ac2b93",
+  "updated_verified_image_sha256": "0a82eef1488893edb81038e44b6c9fba644a474810e9b94df50c7d4538d12448",
+  "flashed_utc": "2026-11-16T19:14:31Z",
+  "flash_port": "COM70",
+  "update_utc": "2026-11-16T19:17:01Z",
+  "note": "Update 0.5.0 authorized by user 2026-11-16: pattern 4 = 36-2 (34 teeth, missing-tooth interval = 3 pitches) measured on the running Voge 350AC (diagnostics/oscilloscope/2026-11-16_voge350ac_crank) added as the boot default; HELLO reports 0.5.0; wire protocol 1 unchanged; gap formula unchanged. Source copied from the workspace; two independent builds produced the same HEX; offline tests 35/35 OK. Before flashing, a read-only backup showed the board still carried the published 0.4.0 image (byte-identical, 0 diffs) and an unchanged EEPROM; the HEX was then flashed on COM70 (avrdude verify OK) and the board answered 10/10 post-flash checks (HELLO 0.5.0, boot auto-start 36-2/1000 rpm, CRANK_CONFIG(5) BAD_ARGUMENT, CRANK_CONFIG(4, invert=1) echo, no counters). The crank waveform itself was not scope-measured and no ECU was connected. Firmware binaries and backups remain in the workspace; evidence is in evidence/2026-11-16/; earlier publications (2026-11-14, 2026-11-15) are unchanged."
 }
