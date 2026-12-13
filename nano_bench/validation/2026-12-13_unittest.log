@@ -1,0 +1,35 @@
+....................usage: bench_cli.py [-h] --port PORT [--baud BAUD] [--boot-wait BOOT_WAIT]
+                    [--no-reset]
+                    {hello,status,devices,scan,adc-read,adc-stream,adc-stop,stop,nano-stream,nano-read,config,set-output,get-output,crank-config,rpm} ...
+bench_cli.py: error: period_us must be an integer in 1000..10000000
+................READ-ONLY ['avrdude', '-C', 'conf', '-p', 'm328p', '-c', 'arduino', '-P', 'COM4', '-b', '57600', '-n', '-v', '-U', 'flash:r:H:\\2026\\ChipTuning\\mse6\\stand\\Ardu-Stim\\workspace\\2026-12-13_dac\\pub\\nano_bench\\tmpqrzjnfh9\\out\\nano_before_flash.hex:i', '-U', 'eeprom:r:H:\\2026\\ChipTuning\\mse6\\stand\\Ardu-Stim\\workspace\\2026-12-13_dac\\pub\\nano_bench\\tmpqrzjnfh9\\out\\nano_before_eeprom.hex:i']
+usage: python.exe -m unittest [-h] --port PORT --output-dir OUTPUT_DIR
+                              [--bootloader-baud BOOTLOADER_BAUD]
+                              [--avrdude AVRDUDE]
+                              [--avrdude-config AVRDUDE_CONFIG]
+python.exe -m unittest: error: backup output exists; refusing to overwrite
+.usage: python.exe -m unittest [-h] --port PORT --backup-dir BACKUP_DIR
+                              [--confirm] [--bootloader-baud BOOTLOADER_BAUD]
+                              [--build-dir BUILD_DIR] [--hex HEX]
+                              [--avrdude AVRDUDE]
+                              [--avrdude-config AVRDUDE_CONFIG]
+python.exe -m unittest: error: --confirm is required before any flash write
+ok\nFLASH ONLY; avrdude default readback verification enabled ['avrdude', '-C', 'conf', '-p', 'm328p', '-c', 'arduino', '-P', 'COM4', '-b', '57600', '-D', '-U', 'flash:w:H:\\2026\\ChipTuning\\mse6\\stand\\Ardu-Stim\\workspace\\2026-12-13_dac\\pub\\nano_bench\\tmpqnnbng9i\\build\\bench.ino.hex:i']
+.usage: python.exe -m unittest [-h] --port PORT --backup-dir BACKUP_DIR
+                              [--confirm] [--bootloader-baud BOOTLOADER_BAUD]
+                              [--build-dir BUILD_DIR] [--hex HEX]
+                              [--avrdude AVRDUDE]
+                              [--avrdude-config AVRDUDE_CONFIG]
+python.exe -m unittest: error: upload port does not match backup port
+usage: python.exe -m unittest [-h] --port PORT --backup-dir BACKUP_DIR
+                              [--confirm] [--bootloader-baud BOOTLOADER_BAUD]
+                              [--build-dir BUILD_DIR] [--hex HEX]
+                              [--avrdude AVRDUDE]
+                              [--avrdude-config AVRDUDE_CONFIG]
+python.exe -m unittest: error: HEX hash differs from build settings
+..
+----------------------------------------------------------------------
+Ran 40 tests in 0.154s
+
+OK
+ok

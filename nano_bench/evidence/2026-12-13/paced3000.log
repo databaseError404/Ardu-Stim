@@ -1,0 +1,21 @@
+Hello(fw_major=0, fw_minor=6, fw_patch=1, capabilities=511, max_payload=48, device_count=5) BoardStatus(uptime_us=550264, crank_running=True, rpm=1000, stream_running=False, rx_errors=0, tx_dropped=0, adc_missed=0, i2c_errors=0)
+3000
+idle 0 BoardStatus(uptime_us=950052, crank_running=True, rpm=3000, stream_running=False, rx_errors=0, tx_dropped=0, adc_missed=0, i2c_errors=0)
+1 teeth {34}
+330 554.0 555.4451 556.875 0.2629
+10 1665.625 1666.2125 1666.375 0.2095
+9 19995.125 19995.9167 19996.625 0.3819
+2 teeth {34}
+329 550.75 555.443 560.125 0.5283
+10 1665.875 1666.2875 1666.5 0.1586
+9 19995.25 19995.9028 19996.5 0.3049
+load 27 BoardStatus(uptime_us=1471880, crank_running=True, rpm=3000, stream_running=False, rx_errors=0, tx_dropped=0, adc_missed=0, i2c_errors=0)
+1 teeth {34}
+329 551.0 555.4441 559.875 0.5198
+10 1665.875 1666.325 1666.75 0.2107
+9 19995.875 19996.0139 19996.25 0.1242
+2 teeth {34}
+329 547.375 555.4464 563.5 1.3489
+10 1665.5 1666.225 1666.5 0.2894
+9 19995.125 19995.9722 19996.75 0.4518
+BoardStatus(uptime_us=1730236, crank_running=True, rpm=1000, stream_running=False, rx_errors=0, tx_dropped=0, adc_missed=0, i2c_errors=0)

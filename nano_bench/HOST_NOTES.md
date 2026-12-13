@@ -1,5 +1,11 @@
 # Python host — заметки
 
+## Два канала в 0.6.1 poll
+
+В одном соединении проверить HELLO (бит 8), scan и адреса. Установить известный стартовый код `set_output(3, 2048)` и аналогично ID 4. Затем `nano_adc_stream_start(10000)`, `regulate(3, 1000, vref_mv=5000, step=64)` и аналогично ID 4. Вычитывать события, проверять `regulator_status(id)`. Опора 5000 мВ — пример. `regulator_stop(id)` отключает один контур; `nano_adc_stream_stop()` — оба. Отдельно вернуть исходные коды.
+
+[Архив сценария](evidence/2026-12-13/scripts/) — RPM, TPS мВ, MAP мВ, выдержка мс после последовательных команд. Для воспроизведения скопировать scripts и host в один рабочий каталог (файлы scripts рядом с папкой host), проверить COM140 в коде. Только при разрешении на аппаратный запуск и отключённых нагрузках: `python scenario.py run.csv 5000`. Не использовать -O. Не импортировать эти скрипты как библиотеку.
+
 Клиент находится в `host/bench_client.py`, CLI — `host/bench_cli.py`. Импорт не открывает serial-порт. Используются Python standard library и `pyserial` (`requirements.txt`). `BenchClient` поддерживает context manager, явное открытие, ожидание boot после reset, случайный ненулевой seq, проверку соответствия ответа и отдельный bounded event queue с `event_drops`.
 
 ## Событийный поток

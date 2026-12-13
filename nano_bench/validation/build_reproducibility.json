@@ -1,34 +1,23 @@
 {
-  "checked_utc": "2026-11-16T19:15:00Z",
-  "scope": "offline tests and compilation, then hardware flash and post-flash command/status checks; no scope measurement, no ECU",
-  "unittest_count": 35,
+  "checked_utc": "2026-12-13T20:40:29.281381+00:00",
+  "scope": "Offline publication rebuild vs verified upload",
+  "unittest_count": 40,
   "unittest_result": "OK",
-  "arduino_cli": "1.0.4",
-  "arduino_avr_core": "1.8.6",
-  "avr_gcc": "7.3.0",
-  "pyserial": "3.5",
-  "fqbn": "arduino:avr:nano:cpu=atmega328old",
-  "uart_baud": 1000000,
-  "flash_bytes": 13404,
-  "static_ram_bytes": 1152,
-  "firmware_source_unchanged": true,
-  "host_source_unchanged": true,
-  "builds_compared": 2,
-  "reproduced_hex_sha256": "0a82eef1488893edb81038e44b6c9fba644a474810e9b94df50c7d4538d12448",
-  "matches_flashed_verified_image": true,
-  "image_flashed_to_board": true,
-  "flashed_utc": "2026-11-16T19:14:31Z",
-  "port": "COM70",
-  "preflash_backup": "board flash byte-identical to the published 0.4.0 image (13378 common bytes, 0 diffs); EEPROM identical to the 2026-11-15 backup (1024 bytes, 0 diffs)",
-  "postflash_checks": "10/10: HELLO 0.5.0, auto-start crank_running=true rpm=1000, CRANK_CONFIG(5) BAD_ARGUMENT, CRANK_CONFIG(4, invert=1) echo OK, SET_RPM 1000 echo OK, counters 0",
-  "archived_journals_unchanged": true,
-  "tools_backup_upload": "executed on hardware 2026-11-16 for the 0.5.0 update (read-only backup, flash write, avrdude verify)",
-  "crank_pattern_model_tests": 5,
-  "crank_signal_scope_measured": false,
-  "previous_check": {
-    "checked_utc": "2026-11-15T18:59:52Z",
-    "unittest_count": 30,
-    "reproduced_hex_sha256": "0b8984c459b2273fde1411001f166c9fd58ac13374781263dee2b46101ac2b93",
-    "matches_flashed_verified_image": true
+  "verified_upload": {
+    "utc": "20261213T203423Z",
+    "hex_sha256": "4594edf6593cc446bcb68173bbf379d6e909c496bcddcc0f6f03fc937170dfe7",
+    "port": "COM140",
+    "bootloader_baud": 57600,
+    "flash_only": true,
+    "verified": true,
+    "application_baud": 1000000,
+    "source_sha256": "92b299d007bfca2b3e06d7c75b03f800e9d95597179d99be5f8aadd8925bf517"
+  },
+  "rebuild": {
+    "source": "firmware\\bench\\bench.ino",
+    "hex": "bench.ino.hex",
+    "source_sha256": "92b299d007bfca2b3e06d7c75b03f800e9d95597179d99be5f8aadd8925bf517",
+    "hex_sha256": "4594edf6593cc446bcb68173bbf379d6e909c496bcddcc0f6f03fc937170dfe7",
+    "uart_baud": 1000000
   }
 }

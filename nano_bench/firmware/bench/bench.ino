@@ -82,8 +82,8 @@ static volatile bool crankRun = false, crankInvert = true;
 static volatile uint16_t crankRpm = 0, crankBaseOcr = 0, crankGapOcr = 0;
 static volatile uint8_t crankPendingClock = 0;
 static volatile bool crankClockPending = false;
-static volatile uint8_t crankPattern = 4, crankPhase = 0, crankHalfCount = 0;
-static volatile bool crankOut = false;
+static volatile uint8_t crankPattern = 4;
+
 
 // Reference crank patterns: teeth per revolution and missing teeth. Pattern 4
 // (36-2) is the wheel measured on the Voge 350AC; its 34 teeth and three-pitch
@@ -185,6 +185,40 @@ static void setResponse(uint16_t seq, uint8_t cmd, uint8_t status,
   responsePending = true;
 }
 static void marker() { PIND = _BV(PD2); }
+// Single master, foreground only, no outstanding Wire transfer. Poll just
+// the two-byte DAC write; Timer1 and serial interrupts remain enabled.
+static uint8_t dacWrite(uint8_t addr, const uint8_t *data) {
+  const uint8_t go = _BV(TWINT) | _BV(TWEN);
+  const uint8_t saved = TWCR & (_BV(TWEN) | _BV(TWIE) | _BV(TWEA));
+  const uint32_t start = micros();
+  uint8_t rc = OK;
+  TWCR = go | _BV(TWSTA);
+  for (uint8_t stage = 0; stage < 4; ++stage) {
+    while (!(TWCR & _BV(TWINT))) {
+      if ((uint32_t)(micros() - start) >= 3000UL) {
+        TWCR = 0; ++i2cErrors; return BUS_TIMEOUT; // caller restores Wire
+      }
+    }
+    uint8_t status = TWSR & 0xf8;
+    if (status != (stage == 0 ? 0x08 : stage == 1 ? 0x18 : 0x28)) {
+      rc = (status == 0x20 || status == 0x30) ? DEVICE_NOT_RESPONDING : BUS_ERROR;
+      if (status == 0x38) { TWCR = 0; ++i2cErrors; return rc; }
+      break;
+    }
+    if (stage == 3) break;
+    TWDR = stage ? data[stage-1] : (uint8_t)(addr << 1);
+    TWCR = go;
+  }
+  TWCR = go | _BV(TWSTO);
+  while (TWCR & _BV(TWSTO)) {
+    if ((uint32_t)(micros() - start) >= 3000UL) {
+      TWCR = 0; ++i2cErrors; return BUS_TIMEOUT;
+    }
+  }
+  TWCR = saved;
+  if (rc != OK) ++i2cErrors;
+  return rc;
+}
 static uint8_t i2cWrite(uint8_t addr, const uint8_t *p, uint8_t n) {
   Wire.beginTransmission(addr);
   bool queued = true;
@@ -405,32 +439,21 @@ static uint8_t stopStream() {
 }
 
 // Timer1 CTC: one interrupt per nominal half-tooth. The ISR is bounded.
+// AVR: writing ones to PINB toggles only the selected PORTB bits.
+// First edge starts with both pins low; subsequent edges toggle together.
+static volatile uint8_t edgeMask, repeatMask, wheelEdges, edgesLeft;
 ISR(TIMER1_COMPA_vect) {
+  PINB = edgeMask;
+  edgeMask = repeatMask;
   if (crankClockPending) {
     TCCR1B = _BV(WGM12) | crankPendingClock;
     crankClockPending = false;
   }
-  OCR1A = crankBaseOcr;
-  crankOut = !crankOut;
-  if (crankOut)
-    PORTB |= _BV(PB0);
-  else
-    PORTB &= ~_BV(PB0);
-  if (crankInvert) {
-    if (crankOut)
-      PORTB &= ~_BV(PB1);
-    else
-      PORTB |= _BV(PB1);
-  } else
-    PORTB &= ~_BV(PB1);
-  if (++crankHalfCount == 2) {
-    crankHalfCount = 0;
-    uint8_t teeth = crankTeeth();
-    uint8_t missing = crankMissing();
-    if (++crankPhase >= teeth - missing)
-      crankPhase = 0;
-    if (crankPhase == 0)
-      OCR1A = crankGapOcr;
+  if (--edgesLeft == 0) {
+    edgesLeft = wheelEdges;
+    OCR1A = crankGapOcr;
+  } else {
+    OCR1A = crankBaseOcr;
   }
 }
 static bool crankTiming(uint16_t rpm, uint8_t *clockSelect, uint16_t *ocr,
@@ -485,9 +508,9 @@ static bool startCrank(uint16_t rpm) {
     TCCR1A = 0;
     TCCR1B = 0;
     TCNT1 = 0;
-    crankPhase = 0;
-    crankHalfCount = 0;
-    crankOut = false;
+    edgeMask = _BV(PB0);
+    repeatMask = _BV(PB0) | (crankInvert ? _BV(PB1) : 0);
+    wheelEdges = edgesLeft = 2 * (crankTeeth() - crankMissing());
     PORTB &= ~(_BV(PB0) | _BV(PB1));
     TIFR1 = _BV(OCF1A);
     TIMSK1 |= _BV(OCIE1A);
@@ -542,6 +565,36 @@ static void startNativeConversion(uint8_t channel, bool streamConversion) {
   ADCSRA |= _BV(ADSC);
 }
 
+// Feedback uses only completed native stream conversions. No ADC or timer ISR changes.
+struct Regulator {
+  uint16_t target, measured, step;
+  uint8_t state, bad; // 0 off, 1 active, 2 tracking fault, 3 bus fault, 4 ADC fault
+};
+static Regulator reg[2];
+static bool regulating() { return reg[0].state == 1 || reg[1].state == 1; }
+static void adjustDac(uint8_t channel, uint16_t sample, bool valid) {
+  uint8_t i = 7-channel;
+  Regulator &r = reg[i];
+  if (r.state != 1) return;
+  if (!valid) { r.state=4; return; }
+  r.measured=sample;
+  int16_t err=(int16_t)r.target-sample;
+  uint16_t old=outputValue[i+1];
+  // Detect wrong wiring or loss of feedback before integrating toward a rail.
+  if (abs((int16_t)(old/4)-(int16_t)sample)>32) { r.state=2; return; }
+  if (abs(err)<=1) { r.bad=0; return; }
+  int16_t delta=constrain(err*3,-(int16_t)r.step,(int16_t)r.step);
+  uint16_t code=constrain((int16_t)old+delta,0,4095);
+  if (abs(err)<=10 || code==old) {
+    if (++r.bad>=100) { r.state=2; return; }
+  } else r.bad=0;
+  uint8_t data[2]={(uint8_t)(code>>8),(uint8_t)code};
+  if (dacWrite(dacAddr[i],data)!=OK) {
+    r.state=3; outputKnown[i+1]=false; wireRecover(); return;
+  }
+  outputValue[i+1]=code; outputTime[i+1]=micros();
+}
+
 static void pollNativeRead() {
   if (!nativeActive)
     return;
@@ -564,6 +617,7 @@ static void pollNativeRead() {
     nativeActive = false;
     nativeFinished = true;
     if (nativeStreamConversion) {
+      adjustDac(nativeHardwareChannel,nativeValue,nativeStatus==OK);
       if (nativeStatus == OK) {
         uint8_t flags = nativeStreamLost ? 2 : 0;
         nativeStreamLost = false;
@@ -580,6 +634,7 @@ static void pollNativeRead() {
   } else if ((uint32_t)(micros() - nativeStarted) > 10000UL) {
     ADCSRA &= ~_BV(ADEN);
     nativeStatus = BUS_TIMEOUT;
+    if (nativeStreamConversion) adjustDac(nativeHardwareChannel,0,false);
     nativeLastChannel = 0xff;
     nativeActive = false;
     nativeFinished = true;
@@ -710,9 +765,9 @@ static void handleRequest(uint8_t *p, uint8_t n) {
       st = BAD_LENGTH;
     else {
       out[0] = 0;
-      out[1] = 5;
-      out[2] = 0;
-      put32(out + 3, 0xff);
+      out[1] = 6;
+      out[2] = 1;
+      put32(out + 3, 0x1ff);
       out[7] = 48;
       out[8] = 5;
       on = 9;
@@ -762,7 +817,7 @@ static void handleRequest(uint8_t *p, uint8_t n) {
   case 0x04:
     if (len)
       st = BAD_LENGTH;
-    else if (adcStream || scanActive)
+    else if (regulating() || adcStream || scanActive)
       st = BUSY;
     else {
       scanActive = true;
@@ -849,6 +904,8 @@ static void handleRequest(uint8_t *p, uint8_t n) {
         st = BAD_ARGUMENT;
         break;
       }
+      if (regulating()) { st=BUSY; break; }
+      if (dacAddr[ix]!=v) outputKnown[ix+1]=false;
       dacAddr[ix] = v;
       presence[id - 1] = 3;
     }
@@ -857,11 +914,28 @@ static void handleRequest(uint8_t *p, uint8_t n) {
       on = 1 + deviceConfig(id, out + 1);
     }
   } break;
+  case 0x40: // id,mV,reference mV,max DAC steps per sample; id alone disables
+  case 0x41: { // id -> state,target ADC,measured ADC,last DAC,step
+    if (len!=1 && !(cmd==0x40 && len==7)) { st=BAD_LENGTH; break; }
+    if (a[0]!=3 && a[0]!=4) { st=BAD_ARGUMENT; break; }
+    uint8_t i=a[0]-3;
+    Regulator &r=reg[i];
+    if (cmd==0x40 && len==1) r.state=0;
+    if (len==7) {
+      uint16_t mv=get16(a+1), ref=get16(a+3), step=get16(a+5);
+      if (ref<3000 || ref>5500 || mv>ref || !step || step>512 || dacAddr[i]!=0x60+i) { st=BAD_ARGUMENT; break; }
+      if (!nativeStream || !(nativeStreamMask & (2>>i)) || nativeStreamPeriod<5000 || !outputKnown[i+1] || adcStream) { st=BUSY; break; }
+      r.target=((uint32_t)mv*1023+ref/2)/ref; r.step=step; r.bad=0; r.measured=65535; r.state=1;
+    }
+    out[0]=r.state; put16(out+1,r.target); put16(out+3,r.measured);
+    put16(out+5,outputValue[i+1]); put16(out+7,r.step); on=9; break;
+  }
   case 0x10:
     if (len != 3)
       st = BAD_LENGTH;
     else {
       uint8_t id = a[0];
+      if ((id==3 || id==4) && reg[id-3].state==1) { st=BUSY; break; }
       uint16_t v = get16(a + 1);
       if (id != 1 && id != 3 && id != 4)
         st = (id == 2 ? BAD_ARGUMENT : UNKNOWN_DEVICE);
@@ -884,7 +958,7 @@ static void handleRequest(uint8_t *p, uint8_t n) {
           SPI.endTransaction();
         } else {
           uint8_t b[2] = {(uint8_t)(v >> 8), (uint8_t)v};
-          status = i2cWrite(dacAddr[id - 3], b, 2);
+          status = dacWrite(dacAddr[id - 3], b);
           if (status != OK)
             wireRecover();
         }
@@ -940,6 +1014,7 @@ static void handleRequest(uint8_t *p, uint8_t n) {
     }
     break;
   case 0x21:
+    if (regulating()) { st=BUSY; break; }
     if (len != 1 && len != 6) st = BAD_LENGTH;
     else if (a[0] == 5) {
       uint8_t mask = len == 1 ? nativeStreamMask : a[1];
@@ -972,6 +1047,7 @@ static void handleRequest(uint8_t *p, uint8_t n) {
   case 0x22:
     if (len != 1) st = BAD_LENGTH;
     else if (a[0] == 5) {
+      reg[0].state=reg[1].state=0;
       nativeStream = false;
       nativeCycleInProgress = false;
       if (nativeActive && nativeStreamConversion) {

@@ -8,3 +8,4 @@ node_modules/
 .DS_Store
 UI/dist/
 UI/yarn*
+/workspace/

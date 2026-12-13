@@ -36,6 +36,8 @@ class Status(enum.IntEnum):
 
 
 class Command(enum.IntEnum):
+    REG_SET = 0x40
+    REG_GET = 0x41
     HELLO = 1
     GET_STATUS = 2
     LIST_DEVICES = 3
@@ -419,6 +421,23 @@ class BenchClient:
         if not 0x48 <= address <= 0x4B or not 0 <= channel <= 3 or not 0 <= gain <= 5 or not 0 <= rate <= 7:
             raise ValueError("invalid ADS1115 configuration")
         return self.set_config(2, struct.pack("<BBBB", address, channel, gain, rate))
+
+    def _reg(self, cmd, device_id, extra=b''):
+        if device_id not in (3, 4):
+            raise ValueError('DAC id must be 3 or 4')
+        data = self._request_payload(cmd, bytes([device_id]) + extra)
+        return self._unpack('<BHHHH', data, 'regulator')
+
+    def regulate(self, device_id, mv, vref_mv=5000, step=64):
+        if not (3000 <= vref_mv <= 5500 and 0 <= mv <= vref_mv and 1 <= step <= 512):
+            raise ValueError('invalid voltage, reference or step')
+        return self._reg(Command.REG_SET, device_id, struct.pack('<HHH', mv, vref_mv, step))
+
+    def regulator_stop(self, device_id):
+        return self._reg(Command.REG_SET, device_id)
+
+    def regulator_status(self, device_id):
+        return self._reg(Command.REG_GET, device_id)
 
     def set_output(self, device_id, value):
         payload = self._request_payload(Command.SET_OUTPUT, struct.pack("<BH", device_id, value))

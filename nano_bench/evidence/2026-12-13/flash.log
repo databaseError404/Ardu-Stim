@@ -1,0 +1,27 @@
+FLASH ONLY; avrdude default readback verification enabled ['C:\\Users\\user\\AppData\\Local\\Arduino15\\packages\\arduino\\tools\\avrdude\\6.3.0-arduino17\\bin\\avrdude.exe', '-C', 'C:\\Users\\user\\AppData\\Local\\Arduino15\\packages\\arduino\\tools\\avrdude\\6.3.0-arduino17\\etc\\avrdude.conf', '-p', 'm328p', '-c', 'arduino', '-P', 'COM140', '-b', '57600', '-D', '-U', 'flash:w:H:\\2026\\ChipTuning\\mse6\\stand\\Ardu-Stim\\workspace\\2026-12-13_dac\\v061_poll\\.build\\bench.ino.hex:i']
+
+avrdude.exe: AVR device initialized and ready to accept instructions
+
+Reading | ################################################## | 100% 0.00s
+
+avrdude.exe: Device signature = 0x1e950f (probably m328p)
+avrdude.exe: reading input file "H:\2026\ChipTuning\mse6\stand\Ardu-Stim\workspace\2026-12-13_dac\v061_poll\.build\bench.ino.hex"
+avrdude.exe: writing flash (14660 bytes):
+
+Writing | ################################################## | 100% 4.12s
+
+avrdude.exe: 14660 bytes of flash written
+avrdude.exe: verifying flash memory against H:\2026\ChipTuning\mse6\stand\Ardu-Stim\workspace\2026-12-13_dac\v061_poll\.build\bench.ino.hex:
+avrdude.exe: load data flash data from input file H:\2026\ChipTuning\mse6\stand\Ardu-Stim\workspace\2026-12-13_dac\v061_poll\.build\bench.ino.hex:
+avrdude.exe: input file H:\2026\ChipTuning\mse6\stand\Ardu-Stim\workspace\2026-12-13_dac\v061_poll\.build\bench.ino.hex contains 14660 bytes
+avrdude.exe: reading on-chip flash data:
+
+Reading | ################################################## | 100% 3.06s
+
+avrdude.exe: verifying ...
+avrdude.exe: 14660 bytes of flash verified
+
+avrdude.exe: safemode: Fuses OK (E:00, H:00, L:00)
+
+avrdude.exe done.  Thank you.
+

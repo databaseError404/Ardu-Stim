@@ -3,3 +3,6 @@
 *.gz binary
 # Original avrdude transcripts may end with blank lines; do not rewrite them.
 evidence/** whitespace=blank-at-eol,-blank-at-eof,space-before-tab,cr-at-eol
+
+# Preserve raw Windows avrdude CRCRLF transcript.
+evidence/2026-12-13/flash.log binary
