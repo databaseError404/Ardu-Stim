@@ -21,6 +21,8 @@ class FakeTransport:
         if self.drop_writes:
             self.drop_writes -= 1
             return len(wire)
+        if wire == bytes([0]):
+            return 1
         request = decode_frame(wire)
         if self.response_fn:
             self.buf.extend(self.response_fn(request))
@@ -88,11 +90,72 @@ class ClientTests(unittest.TestCase):
     def client(self, transport=None, **kwargs):
         return BenchClient(transport=transport or FakeTransport(), boot_wait=0, timeout=0.015, **kwargs)
 
+    def test_soft_dac_pages_scan_and_outputs(self):
+        t = FakeTransport()
+        def response(req):
+            cmd, data = req.command, req.payload
+            if cmd == Command.HELLO:
+                body = struct.pack('<BBBIBB', 0, 7, 0, 0x3ff, 48, 7)
+            elif cmd == Command.LIST_DEVICES:
+                ids = (6, 7) if data == bytes([3]) else range(1, 6)
+                body = bytes([len(ids)]) + b''.join(
+                    struct.pack('<BBBBHB', i, 3, 3, 0x60+i-6, 4095, 0) for i in ids)
+            elif cmd == Command.I2C_SCAN:
+                self.assertEqual(data, bytes([3]))
+                body = bytes([2, 0x60, 0x61])
+            elif cmd == Command.GET_DEVICE_CONFIG:
+                body = data + bytes([0x60 + data[0] - 6])
+            elif cmd == Command.SET_OUTPUT:
+                body = data + struct.pack('<I', 111)
+            elif cmd == Command.GET_OUTPUT:
+                body = data + struct.pack('<BHI', 1, 4095, 111)
+            else:
+                self.fail(cmd)
+            return encode_frame(Frame(2, req.seq, cmd, bytes([0]) + body))
+        t.response_fn = response
+        with self.client(t) as c:
+            devices = c.devices()
+            self.assertEqual([d.id for d in devices], list(range(1, 8)))
+            self.assertEqual([(d.bus, d.address) for d in devices[-2:]], [(3, 96), (3, 97)])
+            self.assertEqual(c.scan(software=True), [96, 97])
+            for i in (6, 7):
+                self.assertEqual(c.get_config(i).config, bytes([96+i-6]))
+                self.assertEqual(c.set_output(i, 4095), (i, 4095, 111))
+                self.assertTrue(c.get_output(i).known)
+                with self.assertRaises(ValueError):
+                    c.set_config(i, bytes([0x62]))
+
+    def test_sync_commands_and_pulse(self):
+        t = FakeTransport()
+        def reply(req):
+            data = struct.pack('<BBBII', 0, 1, 3, 0xfffffffc, 8)
+            return encode_frame(Frame(2, req.seq, req.command, data))
+        t.response_fn = reply
+        with self.client(t) as c:
+            for opcode, method in enumerate((c.sync_off, c.sync_on, c.sync_toggle, c.sync_get), 0x50):
+                state = method()
+                self.assertEqual((state.high, state.remaining, state.edge_us, state.now_us), (True, 3, 0xfffffffc, 8))
+                req = decode_frame(t.writes[-1])
+                self.assertEqual((req.command, req.payload), (opcode, b''))
+            c.sync_pulse(5000, 3)
+            req = decode_frame(t.writes[-1])
+            self.assertEqual((req.command, req.payload), (0x54, struct.pack('<IB', 5000, 3)))
+
+    def test_sync_limits_and_reply_validation(self):
+        t = FakeTransport()
+        with self.client(t) as c:
+            for args in ((999,), (10000001,), (1000, 0), (1000, 256), (1000, True)):
+                with self.assertRaises(ValueError):
+                    c.sync_pulse(*args)
+            self.assertFalse(t.writes)
+            with self.assertRaises(ProtocolError):
+                c.sync_get()
+
     def test_retry_is_identical_and_remote_error_not_retried(self):
         transport = FakeTransport(); transport.drop_writes = 1
         with self.client(transport) as client:
             client.request(7)
-        self.assertEqual(transport.writes[0], transport.writes[1])
+        self.assertEqual(transport.writes, [transport.writes[0], bytes([0]), transport.writes[0]])
         transport = FakeTransport()
         transport.response_fn = lambda req: encode_frame(Frame(2, req.seq, req.command, bytes([Status.BUSY])))
         with self.client(transport) as client:
@@ -178,6 +241,42 @@ class ClientTests(unittest.TestCase):
         requests = [decode_frame(w) for w in t.writes]
         self.assertEqual([request.payload for request in requests],
                          [b"\x05", b"\x05\x07", b"\x05\x06", b"\x05", b"\x05"])
+
+    def test_extended_native_masks_and_regulators(self):
+        t = FakeTransport()
+        def response(req):
+            if req.command == Command.ADC_STREAM_START:
+                body = bytes([5])
+            else:
+                body = struct.pack('<BHHHH', 1, 512, 511, 2048, 64)
+            return encode_frame(Frame(2, req.seq, req.command, bytes([0]) + body))
+        t.response_fn = response
+        with self.client(t) as c:
+            for mask in range(1, 16):
+                inputs = tuple(ch for bit, ch in enumerate((6, 7, 0, 1)) if mask & (1 << bit))
+                c.nano_adc_stream_start(5000, inputs)
+                self.assertEqual(decode_frame(t.writes[-1]).payload, struct.pack('<BBI', 5, mask, 5000))
+            for inputs in ((0,), (1,), (6, 7, 0, 1)):
+                with self.assertRaises(ValueError):
+                    c.nano_adc_stream_start(4999, inputs)
+            for device in (6, 7):
+                self.assertEqual(c.regulate(device, 2500)[0], 1)
+                self.assertEqual(decode_frame(t.writes[-1]).payload, struct.pack('<BHHH', device, 2500, 5000, 64))
+                self.assertEqual(c.regulator_status(device)[2], 511)
+                c.regulator_stop(device)
+                self.assertEqual(decode_frame(t.writes[-1]).payload, bytes([device]))
+
+    def test_soft_dac_feedback_read_and_event(self):
+        t = FakeTransport()
+        with self.client(t) as c:
+            for ch in (0, 1):
+                sample = struct.pack('<BBIIhB', 5, ch, 1, 123, 512, 0)
+                def response(req):
+                    body = req.payload if req.command == Command.SET_DEVICE_CONFIG else sample
+                    return encode_frame(Frame(2, req.seq, req.command, bytes([0]) + body))
+                t.response_fn = response
+                self.assertEqual(c.nano_adc_read(ch).channel, ch)
+                self.assertEqual(decode_adc_event(Frame(3, 0, 0xA0, sample)).channel, ch)
 
     def test_native_periodic_stream_payload_validation_and_no_adc_read(self):
         t = FakeTransport()

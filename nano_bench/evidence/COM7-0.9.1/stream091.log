@@ -1,0 +1,10 @@
+Hello(fw_major=0, fw_minor=9, fw_patch=1, capabilities=4095, max_payload=48, device_count=7) BoardStatus(uptime_us=566864, crank_running=True, rpm=1000, stream_running=False, rx_errors=0, tx_dropped=0, adc_missed=0, i2c_errors=0)
+[(1, 1, 0), (2, 2, 72), (3, 2, 96), (4, 2, 97), (5, 0, 0), (6, 3, 96), (7, 3, 97)]
+SyncState(high=False, remaining=0, edge_us=0, now_us=574844)
+SyncState(high=True, remaining=3, edge_us=577452, now_us=577456)
+SyncState(high=False, remaining=0, edge_us=627520, now_us=645900)
+period 1000 events 6001 flagged 0 missed 0 gaps 0 bad_frames 0
+period 2000 events 3001 flagged 0 missed 0 gaps 0 bad_frames 0
+period 5000 events 1200 flagged 0 missed 0 gaps 0 bad_frames 0
+BoardStatus(uptime_us=9679292, crank_running=True, rpm=1000, stream_running=False, rx_errors=0, tx_dropped=0, adc_missed=0, i2c_errors=0) SyncState(high=False, remaining=0, edge_us=627520, now_us=9681696)
+OutputState(id=3, known=False, last_value=0, last_applied_us=0) OutputState(id=4, known=False, last_value=0, last_applied_us=0)

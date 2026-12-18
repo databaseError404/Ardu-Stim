@@ -42,9 +42,9 @@ static bool cacheValid = false, spiInitialized = false;
 
 static uint8_t adsAddr = 0x48, adsChannel = 0, adsGain = 0, adsRate = 7;
 static uint8_t dacAddr[2] = {0x60, 0x61};
-static uint16_t outputValue[3] = {0, 0, 0};
-static bool outputKnown[3] = {false, false, false};
-static uint32_t outputTime[3] = {0, 0, 0};
+static uint16_t outputValue[5] = {0, 0, 0};
+static bool outputKnown[5] = {false, false, false};
+static uint32_t outputTime[5] = {0, 0, 0};
 static uint8_t presence[4] = {0, 0, 3, 3};
 static bool scanFinished = false;
 static uint8_t scanAddresses[46], scanCount = 0, scanProbe = 0x08,
@@ -67,6 +67,9 @@ static bool nativeActive = false, nativeFinished = false, nativeDiscard = false;
 static bool nativeStream = false, nativeStreamConversion = false, nativeStreamLost = false;
 static bool nativeCycleInProgress = false;
 static uint8_t nativeStreamMask = 3, nativeStreamPhase = 0;
+// Wire mask bits 0..3 retain the original A6/A7 order, then A0/A1.
+static const uint8_t nativeInputs[] = {6, 7, 0, 1};
+static uint8_t streamInputs[4], streamCount = 0;
 static uint32_t nativeStreamPeriod = 10000UL, nativeNextCycle = 0;
 static uint8_t nativeStatus = OK;
 static uint16_t nativeValue = 0;
@@ -110,30 +113,19 @@ static uint16_t crc16(const uint8_t *p, uint8_t n) {
   return c;
 }
 static uint8_t cobsEncode(const uint8_t *in, uint8_t n, uint8_t *out) {
-  uint8_t codeAt = 0, op = 1, code = 1;
-  out[0] = 0;
-  while (op <= n) {
-    uint8_t b = in[op - 1];
-    if (!b) {
-      out[codeAt] = code;
-      codeAt = op;
-      out[op] = 0;
-      code = 1;
-      op++;
-    } else {
-      out[op++] = b;
-      code++;
-      if (code == 0xff) {
-        out[codeAt] = code;
-        codeAt = op;
-        out[op] = 0;
-        code = 1;
-      }
+  // Every frame is shorter than 254 bytes, so each run fits a single code.
+  uint8_t *code = out, *dst = out + 1;
+  while (n--) {
+    uint8_t b = *in++;
+    if (b) *dst++ = b;
+    else {
+      *code = (uint8_t)(dst - code);
+      code = dst++;
     }
   }
-  out[codeAt] = code;
-  out[op++] = 0;
-  return op;
+  *code = (uint8_t)(dst - code);
+  *dst++ = 0;
+  return (uint8_t)(dst - out);
 }
 static int8_t cobsDecode(const uint8_t *in, uint8_t n, uint8_t *out) {
   if (!n)
@@ -185,6 +177,22 @@ static void setResponse(uint16_t seq, uint8_t cmd, uint8_t status,
   responsePending = true;
 }
 static void marker() { PIND = _BV(PD2); }
+
+// D6 is GPIO only (no OC0A). One transition per loop, never catch up in bursts.
+static uint8_t syncRemaining = 0; // falling edges still due
+static uint32_t syncEdgeUs = 0, syncWidthUs = 0;
+static bool syncHigh() { return PORTD & _BV(PD6); }
+static void syncLevel(bool high) {
+  if (high == syncHigh()) return;
+  PIND = _BV(PD6); // toggle only D6, preserving D2 and software I2C
+  syncEdgeUs = micros();
+}
+static void serviceSync(uint32_t now) {
+  if (!syncRemaining || (uint32_t)(now - syncEdgeUs) < syncWidthUs) return;
+  bool high = syncHigh();
+  syncLevel(!high);
+  if (high) --syncRemaining;
+}
 // Single master, foreground only, no outstanding Wire transfer. Poll just
 // the two-byte DAC write; Timer1 and serial interrupts remain enabled.
 static uint8_t dacWrite(uint8_t addr, const uint8_t *data) {
@@ -544,7 +552,7 @@ static void beginNativeRead(const uint8_t *request, uint8_t size) {
   nativeStatus = OK;
   nativeFinished = false;
   nativeDiscard = !(ADCSRA & _BV(ADEN)) || nativeLastChannel != nativeHardwareChannel;
-  // ADC6/ADC7 are analog-only pins. Never touch GPIO, I2C or AREF externally.
+  // A0/A1 remain high impedance; ADC6/ADC7 are analog-only. Never touch GPIO, I2C or AREF externally.
   ADCSRB = 0;
   ADMUX = _BV(REFS0) | nativeHardwareChannel; // AVCC reference, right-adjusted.
   ADCSRA = _BV(ADEN) | _BV(ADIF) | _BV(ADPS2) | _BV(ADPS1) | _BV(ADPS0);
@@ -570,10 +578,18 @@ struct Regulator {
   uint16_t target, measured, step;
   uint8_t state, bad; // 0 off, 1 active, 2 tracking fault, 3 bus fault, 4 ADC fault
 };
-static Regulator reg[2];
-static bool regulating() { return reg[0].state == 1 || reg[1].state == 1; }
+static uint8_t softDac(uint8_t id, const uint8_t *data);
+// Index order matches outputValue[1..4]: TPS, MAP, OUT6, OUT7.
+static Regulator reg[4];
+// Physical feedback: ID 3 -> A7, 4 -> A6, 6 -> A1, 7 -> A0.
+static const uint8_t feedbackMask[] = {2, 1, 8, 4};
+static bool regulating() {
+  for (uint8_t i=0; i<4; ++i) if (reg[i].state == 1) return true;
+  return false;
+}
 static void adjustDac(uint8_t channel, uint16_t sample, bool valid) {
-  uint8_t i = 7-channel;
+  if (channel > 1 && channel != 6 && channel != 7) return;
+  uint8_t i = channel < 2 ? 3-channel : 7-channel;
   Regulator &r = reg[i];
   if (r.state != 1) return;
   if (!valid) { r.state=4; return; }
@@ -589,8 +605,11 @@ static void adjustDac(uint8_t channel, uint16_t sample, bool valid) {
     if (++r.bad>=100) { r.state=2; return; }
   } else r.bad=0;
   uint8_t data[2]={(uint8_t)(code>>8),(uint8_t)code};
-  if (dacWrite(dacAddr[i],data)!=OK) {
-    r.state=3; outputKnown[i+1]=false; wireRecover(); return;
+  uint8_t rc = i < 2 ? dacWrite(dacAddr[i],data) : softDac(i+4,data);
+  if (rc != OK) {
+    r.state=3; outputKnown[i+1]=false;
+    if (i < 2) wireRecover();
+    return;
   }
   outputValue[i+1]=code; outputTime[i+1]=micros();
 }
@@ -617,19 +636,25 @@ static void pollNativeRead() {
     nativeActive = false;
     nativeFinished = true;
     if (nativeStreamConversion) {
-      adjustDac(nativeHardwareChannel,nativeValue,nativeStatus==OK);
+      const uint8_t completed = nativeHardwareChannel;
+      adjustDac(completed,nativeValue,nativeStatus==OK);
+      nativeStreamConversion = false;
+      nativeFinished = false;
+      if (++nativeStreamPhase >= streamCount) {
+        nativeStreamPhase = 0;
+        nativeCycleInProgress = false;
+      } else {
+        // Overlap the next MUX settling conversion with CRC/COBS of this event.
+        startNativeConversion(streamInputs[nativeStreamPhase], true);
+      }
       if (nativeStatus == OK) {
         uint8_t flags = nativeStreamLost ? 2 : 0;
         nativeStreamLost = false;
-        queueAdcEvent(5, nativeHardwareChannel, nativeCounter, nativeReadyTime, (int16_t)nativeValue, flags);
+        queueAdcEvent(5, completed, nativeCounter, nativeReadyTime, (int16_t)nativeValue, flags);
       } else {
         adcMissed++;
         nativeStreamLost = true;
       }
-      nativeStreamConversion = false;
-      nativeFinished = false;
-      nativeStreamPhase++;
-      if (nativeStreamPhase >= ((nativeStreamMask == 3) ? 2 : 1)) { nativeStreamPhase = 0; nativeCycleInProgress = false; }
     }
   } else if ((uint32_t)(micros() - nativeStarted) > 10000UL) {
     ADCSRA &= ~_BV(ADEN);
@@ -644,7 +669,7 @@ static void pollNativeRead() {
       nativeStreamConversion = false;
       nativeFinished = false;
       nativeStreamPhase++;
-      if (nativeStreamPhase >= ((nativeStreamMask == 3) ? 2 : 1)) { nativeStreamPhase = 0; nativeCycleInProgress = false; }
+      if (nativeStreamPhase >= streamCount) { nativeStreamPhase = 0; nativeCycleInProgress = false; }
     }
   }
 }
@@ -654,23 +679,21 @@ static void serviceNativeStream() {
   uint32_t now = micros();
   if ((int32_t)(now - nativeNextCycle) >= 0) {
     uint32_t late = now - nativeNextCycle;
-    uint32_t cycles = late / nativeStreamPeriod + 1UL;
-    uint8_t channels = nativeStreamMask == 3 ? 2 : 1;
+    uint32_t cycles = late < nativeStreamPeriod ? 1UL : late / nativeStreamPeriod + 1UL;
     // Keep the phase, discard missed cycles, and never generate a catch-up burst.
     uint32_t skipped = nativeCycleInProgress ? cycles : cycles - 1UL;
     if (skipped) {
-      adcMissed += skipped * channels;
+      adcMissed += skipped * streamCount;
       nativeStreamLost = true;
     }
-    nativeNextCycle += cycles * nativeStreamPeriod;
+    nativeNextCycle += cycles == 1 ? nativeStreamPeriod : cycles * nativeStreamPeriod;
     if (!nativeCycleInProgress) {
       nativeCycleInProgress = true;
       nativeStreamPhase = 0;
     }
   }
   if (nativeCycleInProgress && !nativeActive && !nativeStreamConversion) {
-    uint8_t channel = nativeStreamMask == 1 ? 6 : nativeStreamMask == 2 ? 7 : (nativeStreamPhase == 0 ? 6 : 7);
-    startNativeConversion(channel, true);
+    startNativeConversion(streamInputs[nativeStreamPhase], true);
   }
 }
 
@@ -696,10 +719,75 @@ static void finishNativeRead() {
   nativeFinished = false;
 }
 
+// Dedicated single-master bus: D4 SDA, D5 SCL. PORTD latches stay low.
+// Only DDR changes; external pull-ups supply HIGH. Never mask Timer1.
+static uint8_t softPresence[2] = {0, 0};
+static bool softId(uint8_t id) { return id == 6 || id == 7; }
+static uint8_t softAddr(uint8_t id) { return 0x60 + (id - 6); }
+static uint8_t outputIndex(uint8_t id) {
+  return id == 1 ? 0 : (softId(id) ? id - 3 : id - 2);
+}
+static bool softClockHigh() {
+  DDRD &= ~_BV(PD5);
+  // Bounded stretch/rise wait, independent of micros() and its atomic block.
+  for (uint8_t n = 0; n < 50; ++n) {
+    if (PIND & _BV(PD5)) return true;
+    delayMicroseconds(1);
+  }
+  return false;
+}
+static uint8_t softByte(uint8_t value) {
+  for (uint8_t mask = 0x80; mask; mask >>= 1) {
+    if (value & mask) DDRD &= ~_BV(PD4);
+    else DDRD |= _BV(PD4);
+    delayMicroseconds(5);
+    if (!softClockHigh()) return BUS_TIMEOUT;
+    delayMicroseconds(5);
+    DDRD |= _BV(PD5);
+  }
+  DDRD &= ~_BV(PD4);
+  delayMicroseconds(5);
+  if (!softClockHigh()) return BUS_TIMEOUT;
+  delayMicroseconds(5);
+  bool nack = PIND & _BV(PD4);
+  DDRD |= _BV(PD5);
+  return nack ? DEVICE_NOT_RESPONDING : OK;
+}
+static uint8_t softTransfer(uint8_t addr, const uint8_t *data) {
+  if (!softClockHigh()) return BUS_TIMEOUT;
+  delayMicroseconds(5);
+  if (!(PIND & _BV(PD4))) return BUS_ERROR;
+  DDRD |= _BV(PD4); // START
+  delayMicroseconds(5);
+  DDRD |= _BV(PD5);
+  uint8_t rc = softByte(addr << 1);
+  if (data && rc == OK) rc = softByte(data[0]);
+  if (data && rc == OK) rc = softByte(data[1]);
+  DDRD |= _BV(PD4);
+  delayMicroseconds(5);
+  if (rc == BUS_TIMEOUT || !softClockHigh()) {
+    DDRD &= ~_BV(PD4);
+    return BUS_TIMEOUT;
+  }
+  delayMicroseconds(5);
+  DDRD &= ~_BV(PD4); // STOP
+  delayMicroseconds(5);
+  return (PIND & _BV(PD4)) ? rc : BUS_ERROR;
+}
+static uint8_t softDac(uint8_t id, const uint8_t *data) {
+  uint8_t rc = softTransfer(softAddr(id), data);
+  softPresence[id-6] = rc == OK ? 1 : (rc == DEVICE_NOT_RESPONDING ? 2 : 0);
+  if (rc != OK) {
+    outputKnown[outputIndex(id)] = false;
+    if (data || rc != DEVICE_NOT_RESPONDING) ++i2cErrors;
+  }
+  return rc;
+}
 static uint8_t deviceKind(uint8_t id) {
-  return id == 1 ? 1 : id == 2 ? 2 : (id == 3 || id == 4) ? 3 : id == 5 ? 4 : 0;
+  return id == 1 ? 1 : id == 2 ? 2 : (id == 3 || id == 4 || softId(id)) ? 3 : id == 5 ? 4 : 0;
 }
 static uint8_t devicePresence(uint8_t id) {
+  if (softId(id)) return softPresence[id-6];
   if (id == 5)
     return 4; // Integrated MCU peripheral; no bus discovery.
   if (id == 1)
@@ -722,8 +810,8 @@ static uint8_t deviceConfig(uint8_t id, uint8_t *out) {
     out[3] = adsRate;
     return 4;
   }
-  if (id == 3 || id == 4) {
-    out[0] = dacAddr[id - 3];
+  if (id == 3 || id == 4 || softId(id)) {
+    out[0] = softId(id) ? softAddr(id) : dacAddr[id - 3];
     return 1;
   }
   return 255;
@@ -765,11 +853,11 @@ static void handleRequest(uint8_t *p, uint8_t n) {
       st = BAD_LENGTH;
     else {
       out[0] = 0;
-      out[1] = 6;
-      out[2] = 1;
-      put32(out + 3, 0x1ff);
+      out[1] = 9;
+      out[2] = 2;
+      put32(out + 3, 0xfff);
       out[7] = 48;
-      out[8] = 5;
+      out[8] = 7;
       on = 9;
     }
     break;
@@ -796,17 +884,18 @@ static void handleRequest(uint8_t *p, uint8_t n) {
       on = 24;
     }
     break;
-  case 0x03:
-    if (len)
+  case 0x03: // Legacy page remains byte-identical; seven records exceed 48 bytes.
+    if (len > 1)
       st = BAD_LENGTH;
     else {
-      out[0] = 5;
+      if (len && a[0] != 3) { st = BAD_ARGUMENT; break; }
+      out[0] = len ? 2 : 5;
       uint8_t k = 1;
-      for (uint8_t id = 1; id <= 5; id++) {
+      for (uint8_t id = len ? 6 : 1; id <= (len ? 7 : 5); id++) {
         out[k++] = id;
         out[k++] = deviceKind(id);
-        out[k++] = id == 5 ? 0 : (id == 1 ? 1 : 2);
-        out[k++] = (id == 1 || id == 5) ? 0 : (id == 2 ? adsAddr : dacAddr[id - 3]);
+        out[k++] = softId(id) ? 3 : id == 5 ? 0 : (id == 1 ? 1 : 2);
+        out[k++] = softId(id) ? softAddr(id) : (id == 1 || id == 5) ? 0 : (id == 2 ? adsAddr : dacAddr[id - 3]);
         put16(out + k, id == 1 ? 255 : (id == 2 ? 32767 : (id == 5 ? 1023 : 4095)));
         k += 2;
         out[k++] = devicePresence(id);
@@ -815,7 +904,16 @@ static void handleRequest(uint8_t *p, uint8_t n) {
     }
     break;
   case 0x04:
-    if (len)
+    if (len == 1 && a[0] == 3) {
+      if (regulating()) { st=BUSY; break; }
+      on = 1;
+      for (uint8_t id = 6; id <= 7; ++id) {
+        uint8_t rc = softDac(id, nullptr);
+        if (rc == OK) out[on++] = softAddr(id);
+        else if (rc != DEVICE_NOT_RESPONDING) { st = rc; break; }
+      }
+      out[0] = on - 1;
+    } else if (len)
       st = BAD_LENGTH;
     else if (regulating() || adcStream || scanActive)
       st = BUSY;
@@ -850,13 +948,19 @@ static void handleRequest(uint8_t *p, uint8_t n) {
       st = UNKNOWN_DEVICE;
       break;
     }
+    if (softId(id)) {
+      if (len != 2) st = BAD_LENGTH;
+      else if (a[1] != softAddr(id)) st = BAD_ARGUMENT;
+      else { out[0] = id; out[1] = a[1]; on = 2; }
+      break;
+    }
     if (id == 5) {
       if (len != 2) {
         st = BAD_LENGTH;
         break;
       }
       if (nativeStream || nativeActive) { st = BUSY; break; }
-      if (a[1] != 6 && a[1] != 7) {
+      if (a[1] > 1 && a[1] != 6 && a[1] != 7) {
         st = BAD_ARGUMENT;
         break;
       }
@@ -917,14 +1021,14 @@ static void handleRequest(uint8_t *p, uint8_t n) {
   case 0x40: // id,mV,reference mV,max DAC steps per sample; id alone disables
   case 0x41: { // id -> state,target ADC,measured ADC,last DAC,step
     if (len!=1 && !(cmd==0x40 && len==7)) { st=BAD_LENGTH; break; }
-    if (a[0]!=3 && a[0]!=4) { st=BAD_ARGUMENT; break; }
-    uint8_t i=a[0]-3;
+    if (a[0]!=3 && a[0]!=4 && !softId(a[0])) { st=BAD_ARGUMENT; break; }
+    uint8_t i=outputIndex(a[0])-1;
     Regulator &r=reg[i];
     if (cmd==0x40 && len==1) r.state=0;
     if (len==7) {
       uint16_t mv=get16(a+1), ref=get16(a+3), step=get16(a+5);
-      if (ref<3000 || ref>5500 || mv>ref || !step || step>512 || dacAddr[i]!=0x60+i) { st=BAD_ARGUMENT; break; }
-      if (!nativeStream || !(nativeStreamMask & (2>>i)) || nativeStreamPeriod<5000 || !outputKnown[i+1] || adcStream) { st=BUSY; break; }
+      if (ref<3000 || ref>5500 || mv>ref || !step || step>512 || (i<2 && dacAddr[i]!=0x60+i)) { st=BAD_ARGUMENT; break; }
+      if (!nativeStream || !(nativeStreamMask & feedbackMask[i]) || nativeStreamPeriod<5000 || !outputKnown[i+1] || adcStream) { st=BUSY; break; }
       r.target=((uint32_t)mv*1023+ref/2)/ref; r.step=step; r.bad=0; r.measured=65535; r.state=1;
     }
     out[0]=r.state; put16(out+1,r.target); put16(out+3,r.measured);
@@ -935,9 +1039,9 @@ static void handleRequest(uint8_t *p, uint8_t n) {
       st = BAD_LENGTH;
     else {
       uint8_t id = a[0];
-      if ((id==3 || id==4) && reg[id-3].state==1) { st=BUSY; break; }
+      if ((id==3 || id==4 || softId(id)) && reg[outputIndex(id)-1].state==1) { st=BUSY; break; }
       uint16_t v = get16(a + 1);
-      if (id != 1 && id != 3 && id != 4)
+      if (id != 1 && id != 3 && id != 4 && !softId(id))
         st = (id == 2 ? BAD_ARGUMENT : UNKNOWN_DEVICE);
       else if ((id == 1 && v > 255) || (id != 1 && v > 4095))
         st = BAD_ARGUMENT;
@@ -958,14 +1062,16 @@ static void handleRequest(uint8_t *p, uint8_t n) {
           SPI.endTransaction();
         } else {
           uint8_t b[2] = {(uint8_t)(v >> 8), (uint8_t)v};
-          status = dacWrite(dacAddr[id - 3], b);
-          if (status != OK)
-            wireRecover();
+          if (softId(id)) status = softDac(id, b);
+          else {
+            status = dacWrite(dacAddr[id - 3], b);
+            if (status != OK) wireRecover();
+          }
         }
         if (status != OK)
           st = status;
         else {
-          uint8_t ix = (id == 1 ? 0 : id - 2);
+          uint8_t ix = outputIndex(id);
           outputValue[ix] = v;
           outputKnown[ix] = true;
           outputTime[ix] = micros();
@@ -981,10 +1087,10 @@ static void handleRequest(uint8_t *p, uint8_t n) {
   case 0x11:
     if (len != 1)
       st = BAD_LENGTH;
-    else if (a[0] != 1 && a[0] != 3 && a[0] != 4)
+    else if (a[0] != 1 && a[0] != 3 && a[0] != 4 && !softId(a[0]))
       st = (a[0] == 2 ? BAD_ARGUMENT : UNKNOWN_DEVICE);
     else {
-      uint8_t i = a[0] == 1 ? 0 : a[0] - 2;
+      uint8_t i = outputIndex(a[0]);
       out[0] = a[0];
       out[1] = outputKnown[i];
       put16(out + 2, outputValue[i]);
@@ -1019,9 +1125,12 @@ static void handleRequest(uint8_t *p, uint8_t n) {
     else if (a[0] == 5) {
       uint8_t mask = len == 1 ? nativeStreamMask : a[1];
       uint32_t period = len == 1 ? nativeStreamPeriod : ((uint32_t)a[2] | ((uint32_t)a[3] << 8) | ((uint32_t)a[4] << 16) | ((uint32_t)a[5] << 24));
-      if (len == 6 && (mask < 1 || mask > 3 || period < 1000UL || period > 10000000UL)) st = BAD_ARGUMENT;
+      if (len == 6 && (mask < 1 || mask > 15 || period < ((mask & 12) ? 5000UL : 1000UL) || period > 10000000UL)) st = BAD_ARGUMENT;
       else if (nativeStream || nativeActive || nativeFinished || adcReadActive || adcReadFinished) st = BUSY;
       else {
+        streamCount = 0;
+        for (uint8_t bit=0; bit<4; ++bit)
+          if (mask & _BV(bit)) streamInputs[streamCount++] = nativeInputs[bit];
         nativeStreamMask = mask; nativeStreamPeriod = period; nativeStream = true;
         // Keep any unreported loss across STOP/START until the next event.
         nativeStreamPhase = 0; nativeCycleInProgress = false; nativeNextCycle = micros();
@@ -1047,7 +1156,7 @@ static void handleRequest(uint8_t *p, uint8_t n) {
   case 0x22:
     if (len != 1) st = BAD_LENGTH;
     else if (a[0] == 5) {
-      reg[0].state=reg[1].state=0;
+      for (uint8_t i=0; i<4; ++i) reg[i].state=0;
       nativeStream = false;
       nativeCycleInProgress = false;
       if (nativeActive && nativeStreamConversion) {
@@ -1059,6 +1168,30 @@ static void handleRequest(uint8_t *p, uint8_t n) {
     } else if (a[0] != 2) st = UNKNOWN_DEVICE;
     else { st = stopStream(); if (st == OK) { out[0] = 2; on = 1; } }
     break;
+  case 0x50: // SYNC_OFF: also abort any train
+  case 0x51: // SYNC_ON
+  case 0x52: // SYNC_TOGGLE
+  case 0x53: // SYNC_GET
+  case 0x54: { // SYNC_PULSE: width_us:u32, count:u8
+    if (len != (cmd == 0x54 ? 5 : 0)) { st=BAD_LENGTH; break; }
+    if (cmd == 0x54) {
+      uint32_t width = get16(a) | ((uint32_t)get16(a+2) << 16);
+      if (width < 1000UL || width > 10000000UL || !a[4]) { st=BAD_ARGUMENT; break; }
+      if (syncRemaining || syncHigh()) { st=BUSY; break; }
+      syncWidthUs = width;
+      syncRemaining = a[4];
+      syncLevel(true);
+    } else if (cmd == 0x50) {
+      syncRemaining = 0;
+      syncLevel(false);
+    } else if (cmd != 0x53) {
+      if (syncRemaining) { st=BUSY; break; }
+      syncLevel(cmd == 0x51 || !syncHigh());
+    }
+    out[0] = syncHigh(); out[1] = syncRemaining;
+    put32(out+2, syncEdgeUs); put32(out+6, micros()); on=10;
+    break;
+  }
   case 0x30:
     if (len != 2)
       st = BAD_LENGTH;
@@ -1267,6 +1400,10 @@ static void pollAdcRead() {
 }
 
 void setup() {
+  digitalWrite(6, LOW);
+  pinMode(6, OUTPUT);
+  pinMode(4, INPUT); // SDA released, internal pull-up off
+  pinMode(5, INPUT); // SCL released
   pinMode(8, OUTPUT);
   digitalWrite(8, LOW);
   pinMode(9, OUTPUT);
@@ -1288,6 +1425,7 @@ void setup() {
 }
 void loop() {
   uint32_t now = micros();
+  serviceSync(now);
   uint8_t coalesced;
   ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
     coalesced = alertCoalesced;
@@ -1303,7 +1441,7 @@ void loop() {
   // service.
   for (uint8_t budget = 0; budget < 16 && Serial.available(); budget++) {
     uint8_t b = Serial.read();
-    rxLastUs = micros();
+    rxLastUs = now;
     if (rxDiscard) {
       if (!b)
         rxDiscard = false;
@@ -1377,6 +1515,9 @@ void loop() {
   }
   if (scanActive)
     processScan();
+  // Restart the useful conversion as soon as the settling sample is ready.
+  if (nativeStreamConversion && nativeDiscard && !(ADCSRA & _BV(ADSC)))
+    pollNativeRead();
   // Deliver response frames atomically when they fit. Responses always precede
   // events.
   if (responsePending && txLen && Serial.availableForWrite() >= txLen) {

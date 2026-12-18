@@ -1,0 +1,29 @@
+cygwin warning:
+  MS-DOS style path detected: ..\UI\bin\avrdude-windows\avrdude.conf
+  Preferred POSIX equivalent is: ../UI/bin/avrdude-windows/avrdude.conf
+  CYGWIN environment variable option "nodosfilewarning" turns off this warning.
+  Consult the user's guide for more details about POSIX paths:
+    http://cygwin.com/cygwin-ug-net/using.html#using-pathnames
+
+avrdude: AVR device initialized and ready to accept instructions
+
+Reading | ################################################## | 100% 0.00s
+
+avrdude: Device signature = 0x1e950f
+avrdude: reading input file ".build/0.9.2/bench.hex"
+avrdude: writing flash (16150 bytes):
+
+Writing | ################################################## | 100% 4.66s
+
+avrdude: 16150 bytes of flash written
+avrdude: verifying flash memory against .build/0.9.2/bench.hex:
+avrdude: load data flash data from input file .build/0.9.2/bench.hex:
+avrdude: input file .build/0.9.2/bench.hex contains 16150 bytes
+avrdude: reading on-chip flash data:
+
+Reading | ################################################## | 100% 3.53s
+
+avrdude: verifying ...
+avrdude: 16150 bytes of flash verified
+
+avrdude done.  Thank you.

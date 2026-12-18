@@ -1,6 +1,7 @@
 """Standard-library Nano v1 UART client. Importing this module never opens hardware."""
 from __future__ import annotations
 
+import binascii
 import collections
 import enum
 import secrets
@@ -9,6 +10,7 @@ import time
 from dataclasses import dataclass
 
 VERSION = 1
+NATIVE_INPUTS = (6, 7, 0, 1)  # UART mask bit order
 MAX_PAYLOAD = 48
 MAX_RAW = 56
 MAX_WIRE = 58
@@ -52,6 +54,19 @@ class Command(enum.IntEnum):
     CRANK_CONFIG = 0x30
     CRANK_SET_RPM = 0x31
     CRANK_STOP = 0x32
+    SYNC_OFF = 0x50
+    SYNC_ON = 0x51
+    SYNC_TOGGLE = 0x52
+    SYNC_GET = 0x53
+    SYNC_PULSE = 0x54
+
+
+@dataclass(frozen=True)
+class SyncState:
+    high: bool
+    remaining: int
+    edge_us: int
+    now_us: int
 
 
 @dataclass(frozen=True)
@@ -137,12 +152,7 @@ class RemoteError(ProtocolError):
 
 
 def crc16(data: bytes) -> int:
-    crc = 0xFFFF
-    for byte in data:
-        crc ^= byte << 8
-        for _ in range(8):
-            crc = ((crc << 1) ^ 0x1021) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
-    return crc
+    return binascii.crc_hqx(data, 0xFFFF)
 
 
 def cobs_encode(data: bytes) -> bytes:
@@ -249,13 +259,17 @@ class BenchClient:
         self.seq = secrets.randbelow(65535) + 1
         self.events = collections.deque(maxlen=event_limit)
         self.event_drops = 0
+        self._hello = None
         self._opened = False
+        self._incoming = collections.deque()
+        self.bad_frames = 0
         self._rx = bytearray()
         self._discard = False
 
     def open(self):
         if self._opened:
             return self
+        self._incoming.clear()
         self._rx.clear()
         self._discard = False
         self.events.clear()
@@ -286,6 +300,8 @@ class BenchClient:
             try:
                 self.transport.close()
             finally:
+                self._hello = None
+                self._incoming.clear()
                 self._opened = False
                 self._rx.clear()
                 self._discard = False
@@ -299,10 +315,14 @@ class BenchClient:
 
     def _read_frame(self, deadline):
         while time.monotonic() < deadline:
-            chunk = self.transport.read(1)
-            if not chunk:
-                continue
-            byte = chunk[0]
+            if not self._incoming:
+                # Avoid one Windows serial read per byte. Never wait for a full block.
+                available = getattr(self.transport, 'in_waiting', 0)
+                chunk = self.transport.read(max(1, min(available, 1024)))
+                if not chunk:
+                    continue
+                self._incoming.extend(chunk)
+            byte = self._incoming.popleft()
             if byte == 0:
                 if self._discard:
                     self._discard = False
@@ -313,10 +333,11 @@ class BenchClient:
                     try:
                         return decode_frame(encoded)
                     except ProtocolError:
-                        pass
+                        self.bad_frames += 1
             elif not self._discard:
                 self._rx.append(byte)
                 if len(self._rx) > MAX_WIRE - 1:
+                    self.bad_frames += 1
                     self._rx.clear()
                     self._discard = True
         return None
@@ -329,7 +350,10 @@ class BenchClient:
         self.seq = self.seq % 65535 + 1
         wire = encode_frame(Frame(FrameType.REQUEST, seq, command, bytes(payload)))
         duration = timeout if timeout is not None else (self.scan_timeout if command == Command.I2C_SCAN else self.timeout)
-        for _ in range(self.retries + 1):
+        for attempt in range(self.retries + 1):
+            if attempt:
+                # Terminate any partial COBS frame / AVR discard-until-zero state.
+                self.transport.write(bytes([0]))
             self.transport.write(wire)
             deadline = time.monotonic() + duration
             while time.monotonic() < deadline:
@@ -363,14 +387,21 @@ class BenchClient:
         return struct.unpack(fmt, payload)
 
     def hello(self):
-        return Hello(*self._unpack("<BBBIBB", self._request_payload(Command.HELLO), "HELLO"))
+        self._hello = Hello(*self._unpack("<BBBIBB", self._request_payload(Command.HELLO), "HELLO"))
+        return self._hello
 
     def status(self):
         values = self._unpack("<IBHBIIII", self._request_payload(Command.GET_STATUS), "GET_STATUS")
         return BoardStatus(values[0], bool(values[1]), values[2], bool(values[3]), *values[4:])
 
     def devices(self):
-        payload = self._request_payload(Command.LIST_DEVICES)
+        devices = self._device_page(b'')
+        if (self._hello or self.hello()).capabilities & 0x200:
+            devices.extend(self._device_page(b'\x03'))
+        return devices
+
+    def _device_page(self, selector):
+        payload = self._request_payload(Command.LIST_DEVICES, selector)
         if not payload:
             raise ProtocolError("LIST_DEVICES lacks count")
         count = payload[0]
@@ -378,24 +409,26 @@ class BenchClient:
             raise ProtocolError("LIST_DEVICES size mismatch")
         return [Device(*struct.unpack_from("<BBBBHB", payload, 1 + 7 * i)) for i in range(count)]
 
-    def scan(self):
-        payload = self._request_payload(Command.I2C_SCAN)
+    def scan(self, *, software=False):
+        payload = self._request_payload(Command.I2C_SCAN, b'\x03' if software else b'')
         if not payload or payload[0] > 46 or len(payload) != payload[0] + 1:
             raise ProtocolError("I2C_SCAN malformed; at most 46 addresses fit with status/count")
         return list(payload[1:])
 
     @staticmethod
     def _validate_device_config(device_id, config):
-        expected = {1: 0, 2: 4, 3: 1, 4: 1, 5: 1}.get(device_id)
+        expected = {1: 0, 2: 4, 3: 1, 4: 1, 5: 1, 6: 1, 7: 1}.get(device_id)
         if expected is None:
-            raise ValueError("device id must be 1..5")
+            raise ValueError("device id must be 1..7")
         if len(config) != expected:
             raise ProtocolError(f"device {device_id} config must be {expected} bytes")
-        if device_id == 5 and config[0] not in (6, 7):
-            raise ProtocolError("Nano ADC channel must be 6 (A6) or 7 (A7)")
+        if device_id in (6, 7) and config[0] != 0x60 + device_id - 6:
+            raise ValueError("software DAC address is fixed")
+        if device_id == 5 and config[0] not in NATIVE_INPUTS:
+            raise ProtocolError("Nano ADC channel must be 6, 7, 0 or 1")
 
     def get_config(self, device_id):
-        if device_id not in (1, 2, 3, 4, 5): raise ValueError("device id must be 1..5")
+        if device_id not in (1, 2, 3, 4, 5, 6, 7): raise ValueError("device id must be 1..7")
         payload = self._request_payload(Command.GET_DEVICE_CONFIG, bytes((device_id,)))
         if len(payload) < 1 or payload[0] != device_id:
             raise ProtocolError("GET_DEVICE_CONFIG id/length mismatch")
@@ -403,7 +436,7 @@ class BenchClient:
         return DeviceConfig(payload[0], payload[1:])
 
     def set_config(self, device_id, config):
-        if device_id not in (1, 2, 3, 4, 5): raise ValueError("device id must be 1..5")
+        if device_id not in (1, 2, 3, 4, 5, 6, 7): raise ValueError("device id must be 1..7")
         config = bytes(config)
         self._validate_device_config(device_id, config)
         payload = self._request_payload(Command.SET_DEVICE_CONFIG, bytes((device_id,)) + config)
@@ -413,8 +446,8 @@ class BenchClient:
         return DeviceConfig(payload[0], payload[1:])
 
     def nano_adc_config(self, channel=6):
-        if channel not in (6, 7):
-            raise ValueError("Nano ADC channel must be 6 (A6) or 7 (A7)")
+        if channel not in NATIVE_INPUTS:
+            raise ValueError("Nano ADC channel must be 6, 7, 0 or 1")
         return self.set_config(5, bytes((channel,)))
 
     def ads_config(self, address=0x48, channel=0, gain=0, rate=7):
@@ -423,8 +456,8 @@ class BenchClient:
         return self.set_config(2, struct.pack("<BBBB", address, channel, gain, rate))
 
     def _reg(self, cmd, device_id, extra=b''):
-        if device_id not in (3, 4):
-            raise ValueError('DAC id must be 3 or 4')
+        if device_id not in (3, 4, 6, 7):
+            raise ValueError('DAC id must be 3, 4, 6 or 7')
         data = self._request_payload(cmd, bytes([device_id]) + extra)
         return self._unpack('<BHHHH', data, 'regulator')
 
@@ -459,7 +492,7 @@ class BenchClient:
             raise ProtocolError("ADC_READ id mismatch")
         result = ADCResult(*values)
         if device_id == 5:
-            if result.channel not in (6, 7) or not 0 <= result.value <= 1023 or result.flags != 0:
+            if result.channel not in NATIVE_INPUTS or not 0 <= result.value <= 1023 or result.flags != 0:
                 raise ProtocolError("malformed native ADC result")
         return result
 
@@ -475,11 +508,15 @@ class BenchClient:
         try:
             channels = tuple(channels)
         except TypeError as exc:
-            raise ValueError("channels must be (6,), (7,), or (6, 7)") from exc
-        masks = {(6,): 1, (7,): 2, (6, 7): 3}
-        if channels not in masks:
-            raise ValueError("channels must be (6,), (7,), or (6, 7)")
-        return masks[channels]
+            raise ValueError("expected a sequence of Nano ADC channels") from exc
+        if not channels or any(type(ch) is not int or ch not in NATIVE_INPUTS for ch in channels):
+            raise ValueError("select Nano ADC inputs 6, 7, 0, 1")
+        if channels != tuple(ch for ch in NATIVE_INPUTS if ch in channels):
+            raise ValueError("select each channel once in stream order: 6, 7, 0, 1")
+        mask = sum(1 << NATIVE_INPUTS.index(ch) for ch in channels)
+        if mask & 12 and period_us < 5000:
+            raise ValueError("A0/A1 require period_us >= 5000")
+        return mask
 
     def nano_adc_stream_start(self, period_us=10_000, channels=(6, 7)):
         mask = self._nano_stream_parameters(period_us, channels)
@@ -508,6 +545,33 @@ class BenchClient:
         values = self._unpack("<B", self._request_payload(Command.ADC_STREAM_STOP, bytes((device_id,))), "ADC_STREAM_STOP")
         if values[0] != device_id: raise ProtocolError("ADC_STREAM_STOP id mismatch")
         return values[0]
+
+    def _sync(self, command, payload=b''):
+        data = self._request_payload(command, payload)
+        high, remaining, edge, now = self._unpack('<BBII', data, 'SYNC')
+        if high > 1:
+            raise ProtocolError('invalid SYNC level')
+        return SyncState(bool(high), remaining, edge, now)
+
+    def sync_off(self):
+        return self._sync(Command.SYNC_OFF)
+
+    def sync_on(self):
+        return self._sync(Command.SYNC_ON)
+
+    def sync_toggle(self):
+        return self._sync(Command.SYNC_TOGGLE)
+
+    def sync_get(self):
+        return self._sync(Command.SYNC_GET)
+
+    def sync_pulse(self, width_us=10000, count=1):
+        """Start a pulse train asynchronously. LOW gaps equal the HIGH width."""
+        if type(width_us) is not int or not 1000 <= width_us <= 10000000:
+            raise ValueError('width_us must be an integer in 1000..10000000')
+        if type(count) is not int or not 1 <= count <= 255:
+            raise ValueError('count must be an integer in 1..255')
+        return self._sync(Command.SYNC_PULSE, struct.pack('<IB', width_us, count))
 
     def crank_config(self, pattern_id, invert=False):
         payload = self._request_payload(Command.CRANK_CONFIG, struct.pack("<BB", pattern_id, int(invert)))
@@ -568,7 +632,7 @@ def decode_adc_event(frame):
         raise ProtocolError("not a valid ADC event")
     result = ADCResult(*ADC_STRUCT.unpack(frame.payload))
     if result.id == 5:
-        if result.channel not in (6, 7) or not 0 <= result.value <= 1023 or result.flags not in (0, 2):
+        if result.channel not in NATIVE_INPUTS or not 0 <= result.value <= 1023 or result.flags not in (0, 2):
             raise ProtocolError("malformed native ADC event")
     elif result.id != 2:
         raise ProtocolError("unknown ADC event device")

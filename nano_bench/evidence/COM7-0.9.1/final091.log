@@ -1,0 +1,4 @@
+Hello(fw_major=0, fw_minor=9, fw_patch=1, capabilities=4095, max_payload=48, device_count=7) BoardStatus(uptime_us=567204, crank_running=True, rpm=1000, stream_running=False, rx_errors=0, tx_dropped=0, adc_missed=0, i2c_errors=0)
+{"period_us": 2000, "seconds": 6.009, "replies": 4409, "timeouts": 0, "events": 6004, "gaps": 0, "bad_frames": 0, "flags": 0, "wrong_order": 0, "host_drops": 0, "rtt_ms": [1.378, 2.019, 4.487], "rx_errors": 0, "tx_dropped": 0, "adc_missed": 0, "i2c_errors": 0}
+{"period_us": 5000, "seconds": 6.007, "replies": 3468, "timeouts": 0, "events": 2402, "gaps": 0, "bad_frames": 0, "flags": 0, "wrong_order": 0, "host_drops": 0, "rtt_ms": [1.898, 2.523, 4.49], "rx_errors": 0, "tx_dropped": 0, "adc_missed": 0, "i2c_errors": 0}
+BoardStatus(uptime_us=12599084, crank_running=True, rpm=1000, stream_running=False, rx_errors=0, tx_dropped=0, adc_missed=0, i2c_errors=0)

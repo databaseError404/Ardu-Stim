@@ -12,6 +12,22 @@ class IncomingTransport:
     def close(self):self.is_open=False
 
 class StreamIteratorTests(unittest.TestCase):
+    def test_buffered_read_preserves_following_frames_after_invalid_one(self):
+        class Buffered(IncomingTransport):
+            @property
+            def in_waiting(self):
+                return len(self.data)
+        wire = bytes([1, 0]) + b''.join(
+            encode_frame(Frame(3, 0, 0xa0, struct.pack('<BBIIhB', 5, ch, idx, 123, 42, 0)))
+            for idx, ch in enumerate((6, 7)))
+        transport = Buffered(wire)
+        with BenchClient(transport=transport, boot_wait=0) as client:
+            samples = client.iter_events(count=2, duration=0.1)
+            self.assertEqual(next(samples).channel, 6)
+            self.assertFalse(transport.data)
+            self.assertEqual(next(samples).channel, 7)
+            self.assertEqual(client.bad_frames, 1)
+
     def test_count_only_blocks_for_uart_instead_of_nonblocking_spin(self):
         data=b''.join(encode_frame(Frame(3,0,0xa0,struct.pack('<BBIIhB',5,channel,index,1000*index,123,0))) for index,channel in enumerate((6,7),1))
         with BenchClient(transport=IncomingTransport(data),boot_wait=0) as client:

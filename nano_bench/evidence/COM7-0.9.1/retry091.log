@@ -1,0 +1,6 @@
+Hello(fw_major=0, fw_minor=9, fw_patch=1, capabilities=4095, max_payload=48, device_count=7)
+initial BoardStatus(uptime_us=566516, crank_running=True, rpm=1000, stream_running=False, rx_errors=0, tx_dropped=0, adc_missed=0, i2c_errors=0)
+resync SyncState(high=False, remaining=0, edge_us=0, now_us=759636) elapsed_ms 154.4
+expected single injected RX error BoardStatus(uptime_us=761852, crank_running=True, rpm=1000, stream_running=False, rx_errors=1, tx_dropped=0, adc_missed=0, i2c_errors=0)
+duplicate cached True SyncState(high=True, remaining=3, edge_us=764240, now_us=764244) SyncState(high=True, remaining=3, edge_us=764240, now_us=764244) SyncState(high=False, remaining=0, edge_us=814308, now_us=840184)
+BoardStatus(uptime_us=842580, crank_running=True, rpm=1000, stream_running=False, rx_errors=1, tx_dropped=0, adc_missed=0, i2c_errors=0)
